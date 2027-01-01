@@ -4,6 +4,7 @@ import com.dip.attendify.data.db.dao.SubjectStatRaw
 import com.dip.attendify.data.entity.AttendanceEntity
 import com.dip.attendify.data.entity.AttendanceStatus
 import com.dip.attendify.data.entity.SemesterEntity
+import com.dip.attendify.data.entity.SubjectEntity
 import com.dip.attendify.data.entity.SubjectType
 import kotlin.math.ceil
 import kotlin.math.max
@@ -143,4 +144,58 @@ object AttendanceCalculator {
 
     fun safeToSkip(present: Int, absent: Int, targetPercent: Int): Int =
         max(0, (present * 100f / targetPercent - (present + absent)).toInt())
+
+    fun isRecordIncludedInTotal(record: AttendanceEntity, subject: SubjectEntity): Boolean =
+        when (subject.type) {
+            SubjectType.LECTURE -> subject.includeLecInTotal
+            SubjectType.LAB     -> subject.includeLabInTotal
+            SubjectType.BOTH    -> if (record.startSlotId == record.endSlotId) {
+                subject.includeLecInTotal
+            } else {
+                subject.includeLabInTotal
+            }
+        }
+
+    /**
+     * Computes overall stats using per-subject lecture/lab inclusion flags.
+     * Individual [SubjectStats] still reflect each subject's full attendance.
+     */
+    fun computeCustomTotal(
+        records:  List<AttendanceEntity>,
+        subjects: List<SubjectEntity>,
+        semester: SemesterEntity,
+    ): OverallStats {
+        val subjectMap = subjects.associateBy { it.id }
+
+        val allRaw = records
+            .groupBy { it.subjectId }
+            .map { (subjectId, recs) ->
+                SubjectStatRaw(
+                    subjectId = subjectId,
+                    present   = recs.count { it.status == AttendanceStatus.PRESENT },
+                    absent    = recs.count { it.status == AttendanceStatus.ABSENT },
+                    cancelled = recs.count { it.status == AttendanceStatus.CANCELLED },
+                )
+            }
+        val base = compute(allRaw, semester)
+
+        val includedRecords = records.filter { rec ->
+            val sub = subjectMap[rec.subjectId] ?: return@filter false
+            isRecordIncludedInTotal(rec, sub)
+        }
+
+        val totalPresent   = includedRecords.count { it.status == AttendanceStatus.PRESENT }
+        val totalAbsent    = includedRecords.count { it.status == AttendanceStatus.ABSENT }
+        val totalCancelled = includedRecords.count { it.status == AttendanceStatus.CANCELLED }
+        val totalClasses   = totalPresent + totalAbsent
+        val overallPct     = if (totalClasses == 0) 100f
+        else totalPresent.toFloat() / totalClasses * 100f
+
+        return base.copy(
+            totalPresent   = totalPresent,
+            totalAbsent    = totalAbsent,
+            totalCancelled = totalCancelled,
+            overallPercent = overallPct,
+        )
+    }
 }

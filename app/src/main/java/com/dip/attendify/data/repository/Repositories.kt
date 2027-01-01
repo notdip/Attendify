@@ -187,24 +187,29 @@ private data class Quadruple<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 interface TaskRepository {
     suspend fun insert(task: TaskEntity): Long
+    suspend fun insertAll(tasks: List<TaskEntity>): List<Long>
     suspend fun update(task: TaskEntity)
     suspend fun deleteById(id: Int)
     suspend fun updateStatus(id: Int, status: TaskStatus)
     fun observeAllForSemester(semId: Int): Flow<List<TaskEntity>>
     fun observeForSubject(semId: Int, subjectId: Int): Flow<List<TaskEntity>>
     fun observePending(semId: Int): Flow<List<TaskEntity>>
+    suspend fun getTemplateGroupTasks(semId: Int, subjectId: Int, group: String): List<TaskEntity>
 }
 
 class TaskRepositoryImpl @Inject constructor(
     private val dao: TaskDao,
 ) : TaskRepository {
     override suspend fun insert(t: TaskEntity)                = dao.insert(t)
+    override suspend fun insertAll(tasks: List<TaskEntity>)   = dao.insertAll(tasks)
     override suspend fun update(t: TaskEntity)                = dao.update(t)
     override suspend fun deleteById(id: Int)                  = dao.deleteById(id)
     override suspend fun updateStatus(id: Int, s: TaskStatus) = dao.updateStatus(id, s.name)
     override fun observeAllForSemester(semId: Int)            = dao.observeAllForSemester(semId)
     override fun observeForSubject(semId: Int, subjectId: Int)= dao.observeForSubject(semId, subjectId)
     override fun observePending(semId: Int)                   = dao.observePending(semId)
+    override suspend fun getTemplateGroupTasks(semId: Int, subjectId: Int, group: String) =
+        dao.getTemplateGroupTasks(semId, subjectId, group)
 }
 
 // ─────────────────────────────────────────────

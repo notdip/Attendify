@@ -13,6 +13,9 @@ room                    = "2.7.1"
 datastore               = "1.1.4"
 coroutines              = "1.10.2"
 vico                    = "2.1.2"
+work                    = "2.10.1"
+hiltWork                = "1.2.0"
+glance                  = "1.1.1"
 junit                   = "4.13.2"
 junitExt                = "1.2.1"
 espresso                = "3.6.1"
@@ -43,6 +46,11 @@ androidx-room-compiler          = { group = "androidx.room",             name = 
 androidx-datastore-prefs        = { group = "androidx.datastore",        name = "datastore-preferences",             version.ref = "datastore" }
 kotlinx-coroutines-android      = { group = "org.jetbrains.kotlinx",    name = "kotlinx-coroutines-android",        version.ref = "coroutines" }
 vico-compose-m3                 = { group = "com.patrykandpatrick.vico", name = "compose-m3",                        version.ref = "vico" }
+androidx-work-runtime-ktx       = { group = "androidx.work",             name = "work-runtime-ktx",                  version.ref = "work" }
+androidx-hilt-work              = { group = "androidx.hilt",             name = "hilt-work",                         version.ref = "hiltWork" }
+androidx-hilt-compiler          = { group = "androidx.hilt",             name = "hilt-compiler",                     version.ref = "hiltWork" }
+androidx-glance-appwidget       = { group = "androidx.glance",           name = "glance-appwidget",                  version.ref = "glance" }
+androidx-glance-material3       = { group = "androidx.glance",           name = "glance-material3",                  version.ref = "glance" }
 junit                           = { group = "junit",                     name = "junit",                             version.ref = "junit" }
 androidx-junit                  = { group = "androidx.test.ext",         name = "junit",                             version.ref = "junitExt" }
 androidx-espresso               = { group = "androidx.test.espresso",    name = "espresso-core",                     version.ref = "espresso" }

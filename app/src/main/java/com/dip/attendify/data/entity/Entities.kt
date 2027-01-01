@@ -31,6 +31,8 @@ data class SubjectEntity(
     val shortName: String,                  // "OOP", "M3" — for chips and heatmap labels
     val colorHex: String,                   // "#FF5722" — per-subject color token
     val type: SubjectType,
+    val includeLecInTotal: Boolean = true,
+    val includeLabInTotal: Boolean = true,
 )
 
 enum class SubjectType { LECTURE, LAB, BOTH }
@@ -150,10 +152,13 @@ data class TaskEntity(
     val subjectId: Int,
     val title: String,
     val type: TaskType,
-    val priority: TaskPriority = TaskPriority.MEDIUM,
     val dueDate: Long? = null,              // epoch day, nullable = no deadline
     val status: TaskStatus = TaskStatus.PENDING,
     val note: String? = null,
+    val templateGroup: String? = null,      // e.g. "Lab Experiments" for grouped termwork
+    val submissionMode: SubmissionMode? = null,
+    val orderIndex: Int = 0,                // 1..N within templateGroup
+    val isClampedToSemEnd: Boolean = false, // true when due date was clamped to semester.endDate
 )
 
 enum class TaskType {
@@ -166,7 +171,10 @@ enum class TaskType {
     OTHER,
 }
 
-enum class TaskPriority { LOW, MEDIUM, HIGH }
+enum class SubmissionMode {
+    WEEKLY,
+    MIDTERM_ENDSEM,
+}
 
 enum class TaskStatus { PENDING, IN_PROGRESS, DONE }
 

@@ -78,8 +78,8 @@ class SemesterSummaryViewModel @Inject constructor(
                     )
                 }
 
-            // Use AttendanceCalculator for consistent stats computation
-            val calc = AttendanceCalculator.compute(statsRaw, semester)
+            // Use AttendanceCalculator for consistent custom-total stats computation
+            val calc = AttendanceCalculator.computeCustomTotal(allRecords, subjects, semester)
             val streak = StreakCalculator.compute(allRecords)
 
             val tasksBySubject = allTasks.groupBy { it.subjectId }

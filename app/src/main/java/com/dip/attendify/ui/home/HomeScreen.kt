@@ -1,6 +1,12 @@
 package com.dip.attendify.ui.home
 
+import android.Manifest
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +39,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dip.attendify.data.entity.SubjectEntity
+import com.dip.attendify.data.entity.SubjectType
+import com.dip.attendify.notifications.AttendifyNotificationHelper
+import com.dip.attendify.notifications.DailyDigestWorker
+import com.dip.attendify.notifications.NotificationSettings
 import com.dip.attendify.ui.common.GlassCard
 import com.dip.attendify.ui.common.WelcomeIllustration
 import com.dip.attendify.ui.theme.AtRiskRed
@@ -55,6 +66,77 @@ fun HomeScreen(
     vm: HomeViewModel = hiltViewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var pendingExportContent by remember { mutableStateOf<String?>(null) }
+
+    val createJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        val content = pendingExportContent ?: return@rememberLauncherForActivityResult
+        pendingExportContent = null
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(content) }
+        }
+    }
+
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        val content = pendingExportContent ?: return@rememberLauncherForActivityResult
+        pendingExportContent = null
+        if (uri != null) {
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(content) }
+        }
+    }
+
+    val openJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            if (text != null) vm.importJson(text)
+        }
+    }
+
+    val openCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            if (text != null) vm.importTimetableCsv(text)
+        }
+    }
+
+    LaunchedEffect(state.backupMessage) {
+        state.backupMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            vm.clearBackupMessage()
+        }
+    }
+
+    val onExportJsonClick = {
+        vm.prepareJsonExport { fileName, content ->
+            pendingExportContent = content
+            createJsonLauncher.launch(fileName)
+        }
+    }
+
+    val onExportCsvClick = {
+        vm.prepareCsvExport { fileName, content ->
+            pendingExportContent = content
+            createCsvLauncher.launch(fileName)
+        }
+    }
+
+    val onImportJsonClick = {
+        openJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+    }
+
+    val onImportCsvClick = {
+        openCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+    }
 
     when {
         state.isLoading -> {
@@ -64,18 +146,63 @@ fun HomeScreen(
         }
 
         state.semester == null -> {
-            WelcomeEmptyState(onCreateSemester = onNewSemester)
+            WelcomeEmptyState(
+                onCreateSemester = onNewSemester,
+                onImportJson     = onImportJsonClick,
+            )
         }
 
         else -> {
             HomeContent(
-                state            = state,
-                onSubjectClick   = onSubjectClick,
-                onManageSubjects = onManageSubjects,
-                onNewSemester    = onNewSemester,
-                onEditSemester   = onEditSemester,
-                onSummary        = onSummary,
+                state              = state,
+                snackbarHostState  = snackbarHostState,
+                onSubjectClick     = onSubjectClick,
+                onManageSubjects   = onManageSubjects,
+                onNewSemester      = onNewSemester,
+                onEditSemester     = onEditSemester,
+                onSummary          = onSummary,
+                onCustomizeTotal   = vm::openCustomizeTotal,
+                onExportJson       = onExportJsonClick,
+                onExportCsv        = onExportCsvClick,
+                onImportJson       = onImportJsonClick,
+                onImportCsv        = onImportCsvClick,
+                onNotifSettings    = vm::openNotifSettings,
             )
+
+            if (state.showNotifSettings) {
+                NotificationSettingsSheet(
+                    settings               = state.notifSettings,
+                    onToggleDailyMark      = vm::setDailyMarkReminder,
+                    onToggleTaskAlerts     = vm::setTaskAlerts,
+                    onToggleLowAttendance  = vm::setLowAttendanceAlerts,
+                    onRunDigestNow         = { DailyDigestWorker.runNow(context) },
+                    onDismiss              = vm::closeNotifSettings,
+                )
+            }
+
+            if (state.showCustomizeTotal) {
+                CustomizeTotalSheet(
+                    subjects       = state.subjectSummaries.map { it.subject },
+                    onAllClasses   = vm::applyAllClassesPreset,
+                    onLecturesOnly = vm::applyLecturesOnlyPreset,
+                    onToggle       = vm::updateSubjectTotalInclusion,
+                    onDismiss      = vm::closeCustomizeTotal,
+                )
+            }
+
+            if (state.showSemEndPrompt && state.semester != null) {
+                SemesterEndedDialog(
+                    semesterName   = state.semester!!.name,
+                    onExportJson   = onExportJsonClick,
+                    onExportCsv    = onExportCsvClick,
+                    onNewSemester  = {
+                        vm.dismissSemEndPrompt()
+                        onNewSemester()
+                    },
+                    onImportJson   = onImportJsonClick,
+                    onDismiss      = vm::dismissSemEndPrompt,
+                )
+            }
         }
     }
 }
@@ -83,7 +210,10 @@ fun HomeScreen(
 // ── Welcome / empty state ─────────────────────────────────────────────────────
 
 @Composable
-private fun WelcomeEmptyState(onCreateSemester: () -> Unit) {
+private fun WelcomeEmptyState(
+    onCreateSemester: () -> Unit,
+    onImportJson:     () -> Unit = {},
+) {
     Column(
         modifier             = Modifier
             .fillMaxSize()
@@ -116,6 +246,15 @@ private fun WelcomeEmptyState(onCreateSemester: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text("Create Semester")
         }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick  = onImportJson,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Outlined.FileOpen, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Import Backup (JSON)")
+        }
     }
 }
 
@@ -124,14 +263,24 @@ private fun WelcomeEmptyState(onCreateSemester: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeContent(
-    state:            HomeScreenState,
-    onSubjectClick:   (Int) -> Unit,
-    onManageSubjects: () -> Unit,
-    onNewSemester:    () -> Unit,
-    onEditSemester:   () -> Unit = {},
-    onSummary:        () -> Unit = {},
+    state:             HomeScreenState,
+    snackbarHostState: SnackbarHostState,
+    onSubjectClick:    (Int) -> Unit,
+    onManageSubjects:  () -> Unit,
+    onNewSemester:     () -> Unit,
+    onEditSemester:    () -> Unit = {},
+    onSummary:         () -> Unit = {},
+    onCustomizeTotal:  () -> Unit = {},
+    onExportJson:      () -> Unit = {},
+    onExportCsv:       () -> Unit = {},
+    onImportJson:      () -> Unit = {},
+    onImportCsv:       () -> Unit = {},
+    onNotifSettings:   () -> Unit = {},
 ) {
+    var showMenu by remember { mutableStateOf(false) }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -160,6 +309,43 @@ private fun HomeContent(
                     IconButton(onClick = onNewSemester) {
                         Icon(Icons.Outlined.Add, "New Semester")
                     }
+                    Box {
+                        IconButton(onClick = { showMenu = true }) {
+                            Icon(Icons.Default.MoreVert, "More options")
+                        }
+                        DropdownMenu(
+                            expanded         = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text        = { Text("Export Semester (JSON)") },
+                                leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) },
+                                onClick     = { showMenu = false; onExportJson() },
+                            )
+                            DropdownMenuItem(
+                                text        = { Text("Export Semester (CSV)") },
+                                leadingIcon = { Icon(Icons.Outlined.TableChart, null) },
+                                onClick     = { showMenu = false; onExportCsv() },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text        = { Text("Import Semester (JSON)") },
+                                leadingIcon = { Icon(Icons.Outlined.FileOpen, null) },
+                                onClick     = { showMenu = false; onImportJson() },
+                            )
+                            DropdownMenuItem(
+                                text        = { Text("Import Timetable (CSV)") },
+                                leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
+                                onClick     = { showMenu = false; onImportCsv() },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text        = { Text("Notification Settings") },
+                                leadingIcon = { Icon(Icons.Outlined.Notifications, null) },
+                                onClick     = { showMenu = false; onNotifSettings() },
+                            )
+                        }
+                    }
                 }
             )
         }
@@ -176,11 +362,13 @@ private fun HomeContent(
             // ── Overall attendance ring + breakdown ────────────────────────
             item {
                 OverallAttendanceCard(
-                    percent   = state.overallPercent,
-                    present   = state.totalPresent,
-                    absent    = state.totalAbsent,
-                    cancelled = state.totalCancelled,
-                    target    = state.semester?.targetAttendancePercent ?: 75,
+                    percent          = state.overallPercent,
+                    present          = state.totalPresent,
+                    absent           = state.totalAbsent,
+                    cancelled        = state.totalCancelled,
+                    target           = state.semester?.targetAttendancePercent ?: 75,
+                    totalFilterLabel = state.totalFilterLabel,
+                    onCustomizeTotal = onCustomizeTotal,
                 )
             }
 
@@ -239,11 +427,13 @@ private fun HomeContent(
 
 @Composable
 private fun OverallAttendanceCard(
-    percent:   Float,
-    present:   Int,
-    absent:    Int,
-    cancelled: Int,
-    target:    Int,
+    percent:          Float,
+    present:          Int,
+    absent:           Int,
+    cancelled:        Int,
+    target:           Int,
+    totalFilterLabel: String? = null,
+    onCustomizeTotal: () -> Unit = {},
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val trackColor   = MaterialTheme.colorScheme.surfaceVariant
@@ -342,6 +532,26 @@ private fun OverallAttendanceCard(
                 StatPill(label = "Absent",    value = absent,    color = MaterialTheme.colorScheme.error)
                 StatPill(label = "Cancelled", value = cancelled, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Customize Total chip
+            AssistChip(
+                onClick = onCustomizeTotal,
+                label   = {
+                    Text(
+                        totalFilterLabel ?: "Customize Total",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+            )
 
             // At-risk warning
             if (isAtRisk) {
@@ -572,8 +782,21 @@ private fun SubjectAttendanceCard(
                         maxLines   = 1,
                         overflow   = TextOverflow.Ellipsis,
                     )
+                    val totalTag = when (summary.subject.type) {
+                        SubjectType.LECTURE -> if (!summary.subject.includeLecInTotal) "Excluded" else null
+                        SubjectType.LAB     -> if (!summary.subject.includeLabInTotal) "Excluded" else null
+                        SubjectType.BOTH    -> when {
+                            !summary.subject.includeLecInTotal && !summary.subject.includeLabInTotal -> "Excluded"
+                            summary.subject.includeLecInTotal && !summary.subject.includeLabInTotal -> "Lec only in total"
+                            !summary.subject.includeLecInTotal && summary.subject.includeLabInTotal -> "Lab only in total"
+                            else -> null
+                        }
+                    }
                     Text(
-                        "${summary.present}P  •  ${summary.absent}A",
+                        buildString {
+                            append("${summary.present}P  •  ${summary.absent}A")
+                            if (totalTag != null) append("  •  $totalTag")
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -717,5 +940,283 @@ private fun EmptySubjectsHint(onManageSubjects: () -> Unit) {
                 Text("Add Subjects")
             }
         }
+    }
+}
+
+// ── Customize Total sheet ─────────────────────────────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomizeTotalSheet(
+    subjects:       List<SubjectEntity>,
+    onAllClasses:   () -> Unit,
+    onLecturesOnly: () -> Unit,
+    onToggle:       (SubjectEntity, Boolean, Boolean) -> Unit,
+    onDismiss:      () -> Unit,
+) {
+    val allIncluded = subjects.isNotEmpty() && subjects.all { it.includeLecInTotal && it.includeLabInTotal }
+    val lecOnly     = subjects.isNotEmpty() && subjects.all { it.includeLecInTotal && !it.includeLabInTotal }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier            = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Customize Total Attendance",
+                style      = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Choose which subjects and session types count toward your overall percentage.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = allIncluded,
+                    onClick  = onAllClasses,
+                    label    = { Text("All Classes") },
+                )
+                FilterChip(
+                    selected = lecOnly,
+                    onClick  = onLecturesOnly,
+                    label    = { Text("Lectures Only") },
+                )
+            }
+
+            HorizontalDivider()
+
+            LazyColumn(
+                modifier            = Modifier.heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(subjects, key = { it.id }) { subject ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier          = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                subject.name,
+                                style      = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines   = 1,
+                                overflow   = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                subject.type.name.lowercase().replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        if (subject.type == SubjectType.LECTURE || subject.type == SubjectType.BOTH) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Lec", style = MaterialTheme.typography.labelSmall)
+                                Spacer(Modifier.width(4.dp))
+                                Switch(
+                                    checked         = subject.includeLecInTotal,
+                                    onCheckedChange = { checked ->
+                                        onToggle(subject, checked, subject.includeLabInTotal)
+                                    },
+                                )
+                            }
+                        }
+
+                        if (subject.type == SubjectType.BOTH) {
+                            Spacer(Modifier.width(8.dp))
+                        }
+
+                        if (subject.type == SubjectType.LAB || subject.type == SubjectType.BOTH) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Lab", style = MaterialTheme.typography.labelSmall)
+                                Spacer(Modifier.width(4.dp))
+                                Switch(
+                                    checked         = subject.includeLabInTotal,
+                                    onCheckedChange = { checked ->
+                                        onToggle(subject, subject.includeLecInTotal, checked)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Semester ended prompt ─────────────────────────────────────────────────────
+
+@Composable
+private fun SemesterEndedDialog(
+    semesterName:  String,
+    onExportJson:  () -> Unit,
+    onExportCsv:   () -> Unit,
+    onNewSemester: () -> Unit,
+    onImportJson:  () -> Unit,
+    onDismiss:     () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon  = { Icon(Icons.Outlined.Celebration, contentDescription = null) },
+        title = { Text("Semester Completed") },
+        text  = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "\"$semesterName\" has passed its end date. Your data stays archived on-device, or you can export a backup before starting the next semester.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick  = onExportJson,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Export JSON", style = MaterialTheme.typography.labelSmall)
+                    }
+                    OutlinedButton(
+                        onClick  = onExportCsv,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Export CSV", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                OutlinedButton(
+                    onClick  = onImportJson,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Import Semester Backup (JSON)")
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onNewSemester) {
+                Text("Create New Semester")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Later")
+            }
+        },
+    )
+}
+
+// ── Notification Settings sheet ───────────────────────────────────────────────
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotificationSettingsSheet(
+    settings:              NotificationSettings,
+    onToggleDailyMark:     (Boolean) -> Unit,
+    onToggleTaskAlerts:    (Boolean) -> Unit,
+    onToggleLowAttendance: (Boolean) -> Unit,
+    onRunDigestNow:        () -> Unit,
+    onDismiss:             () -> Unit,
+) {
+    val context = LocalContext.current
+    var hasPermission by remember {
+        mutableStateOf(AttendifyNotificationHelper.hasPermission(context))
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPermission = granted
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier            = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Notifications",
+                style      = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            if (!hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier          = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            "Notification permission is required on Android 13+.",
+                            style    = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }) {
+                            Text("Allow")
+                        }
+                    }
+                }
+            }
+
+            NotifToggleRow(
+                title    = "Daily Mark Reminder",
+                subtitle = "Evening reminder if today's sessions are unmarked",
+                checked  = settings.dailyMarkReminder,
+                onChange = onToggleDailyMark,
+            )
+            NotifToggleRow(
+                title    = "Tasks & Termwork Deadlines",
+                subtitle = "Due today, overdue, and Submission Imminent alerts",
+                checked  = settings.taskAlerts,
+                onChange = onToggleTaskAlerts,
+            )
+            NotifToggleRow(
+                title    = "Low Attendance Warnings",
+                subtitle = "Alert when a subject drops below your target",
+                checked  = settings.lowAttendanceAlerts,
+                onChange = onToggleLowAttendance,
+            )
+
+            OutlinedButton(
+                onClick  = onRunDigestNow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Outlined.NotificationsActive, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Check & Send Alerts Now")
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotifToggleRow(
+    title:    String,
+    subtitle: String,
+    checked:  Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier          = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }

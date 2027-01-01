@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dip.attendify.data.entity.AttendanceStatus
 import com.dip.attendify.data.entity.SessionType
 import com.dip.attendify.data.entity.SubjectEntity
+import com.dip.attendify.data.entity.TaskType
 import com.dip.attendify.ui.common.GlassCard
 import com.dip.attendify.ui.common.NoSessionsIllustration
 import java.time.LocalDate
@@ -92,6 +93,7 @@ fun MarkScreen(
                         onUndoDismiss = { idx -> vm.undoDismiss(idx) },
                         onClear       = { idx -> vm.clearAttendance(idx) },
                         onNote        = { idx -> vm.openNoteDialog(idx) },
+                        onAddTask     = { idx -> vm.openQuickTaskDialog(idx) },
                     )
                 }
             }
@@ -116,6 +118,20 @@ fun MarkScreen(
             onSave    = { note -> vm.saveNote(idx, note) },
             onDismiss = vm::closeNoteDialog,
         )
+    }
+
+    // ── Quick Add Task dialog ─────────────────
+    state.showQuickTaskDialog?.let { idx ->
+        val session = state.sessions.getOrNull(idx)
+        if (session != null) {
+            QuickAddTaskDialog(
+                subjectName = session.subjectName,
+                isLab       = session.startSlotId != session.endSlotId,
+                sessionDate = state.selectedDate,
+                onSave      = { title, type, due -> vm.saveQuickTask(idx, title, type, due) },
+                onDismiss   = vm::closeQuickTaskDialog,
+            )
+        }
     }
 }
 
@@ -213,6 +229,7 @@ private fun SessionList(
     onUndoDismiss: (Int) -> Unit,
     onClear:       (Int) -> Unit,
     onNote:        (Int) -> Unit,
+    onAddTask:     (Int) -> Unit,
 ) {
     LazyColumn(
         contentPadding      = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -227,6 +244,7 @@ private fun SessionList(
                 onUndoDismiss = { onUndoDismiss(idx) },
                 onClear       = { onClear(idx) },
                 onNote        = { onNote(idx) },
+                onAddTask     = { onAddTask(idx) },
             )
         }
     }
@@ -244,6 +262,7 @@ private fun SessionCard(
     onUndoDismiss: () -> Unit,
     onClear:       () -> Unit,
     onNote:        () -> Unit,
+    onAddTask:     () -> Unit,
 ) {
     val subjectColor = runCatching {
         Color(android.graphics.Color.parseColor(session.subjectColor))
@@ -297,6 +316,7 @@ private fun SessionCard(
                 onUndoDismiss = onUndoDismiss,
                 onClear       = onClear,
                 onNote        = onNote,
+                onAddTask     = onAddTask,
             )
         }
     } else {
@@ -309,6 +329,7 @@ private fun SessionCard(
             onUndoDismiss = onUndoDismiss,
             onClear       = onClear,
             onNote        = onNote,
+            onAddTask     = onAddTask,
         )
     }
 }
@@ -323,6 +344,7 @@ private fun SessionCardContent(
     onUndoDismiss: () -> Unit,
     onClear:       () -> Unit,
     onNote:        () -> Unit,
+    onAddTask:     () -> Unit,
 ) {
     val alpha by animateFloatAsState(
         targetValue = if (isCancelled) 0.45f else 1f,
@@ -369,6 +391,21 @@ private fun SessionCardContent(
                 if (session.sessionType != SessionType.REGULAR) {
                     SessionTypeBadge(session.sessionType)
                     Spacer(Modifier.width(8.dp))
+                }
+
+                // Add Task icon (available anytime for non-cancelled sessions)
+                if (!isCancelled) {
+                    IconButton(
+                        onClick  = onAddTask,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.AddTask,
+                            contentDescription = "Add task",
+                            modifier           = Modifier.size(18.dp),
+                            tint               = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 // Clear + Note icons (visible when session is marked)
@@ -748,6 +785,99 @@ private fun DropdownSelector(
                     onClick = { onSelect(id); expanded = false },
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickAddTaskDialog(
+    subjectName: String,
+    isLab:       Boolean,
+    sessionDate: LocalDate,
+    onSave:      (String, TaskType, LocalDate?) -> Unit,
+    onDismiss:   () -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    var type  by remember {
+        mutableStateOf(if (isLab) TaskType.LAB_REPORT else TaskType.ASSIGNMENT)
+    }
+    var dueDate by remember { mutableStateOf<LocalDate?>(sessionDate.plusWeeks(1)) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Task • $subjectName") },
+        text  = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value         = title,
+                    onValueChange = { title = it },
+                    label         = { Text(if (isLab) "e.g. Experiment 3" else "e.g. Assignment 1") },
+                    singleLine    = true,
+                    modifier      = Modifier.fillMaxWidth(),
+                )
+                androidx.compose.foundation.lazy.LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(TaskType.entries.size) { idx ->
+                        val t = TaskType.entries[idx]
+                        FilterChip(
+                            selected = type == t,
+                            onClick  = { type = t },
+                            label    = {
+                                Text(t.name.replace("_", " ").lowercase()
+                                    .replaceFirstChar { it.uppercase() })
+                            },
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { showDatePicker = true }) {
+                        Icon(Icons.Outlined.Event, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(dueDate?.format(headerDateFmt) ?: "No due date")
+                    }
+                    if (dueDate != null) {
+                        TextButton(onClick = { dueDate = null }) {
+                            Text("Clear")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, type, dueDate) },
+                enabled = title.isNotBlank(),
+            ) {
+                Text("Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+
+    if (showDatePicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = (dueDate ?: sessionDate).toEpochDay() * 86_400_000L
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton    = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { ms ->
+                        dueDate = LocalDate.ofEpochDay(ms / 86_400_000L)
+                    }
+                    showDatePicker = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            },
+        ) {
+            DatePicker(state = pickerState)
         }
     }
 }

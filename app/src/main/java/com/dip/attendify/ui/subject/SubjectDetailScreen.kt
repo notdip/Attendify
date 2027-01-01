@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dip.attendify.data.entity.*
+import com.dip.attendify.domain.TaskScheduler
+import com.dip.attendify.domain.TaskUrgency
 import com.dip.attendify.ui.common.GlassCard
 import com.dip.attendify.ui.theme.AtRiskRed
 import com.dip.attendify.ui.theme.AtRiskRedContainer
@@ -573,11 +575,16 @@ private fun TaskCard(
 ) {
     var showDelete by remember { mutableStateOf(false) }
     val isDone = task.status == TaskStatus.DONE
+    val urgency = TaskScheduler.computeUrgency(task)
 
-    val priorityColor = when (task.priority) {
-        TaskPriority.HIGH   -> MaterialTheme.colorScheme.error
-        TaskPriority.MEDIUM -> Color(0xFFFFA726)
-        TaskPriority.LOW    -> MaterialTheme.colorScheme.outline
+    val urgencyColor = when (urgency) {
+        TaskUrgency.OVERDUE             -> AtRiskRed
+        TaskUrgency.DUE_TODAY           -> Color(0xFFFFA726)
+        TaskUrgency.SUBMISSION_IMMINENT -> MaterialTheme.colorScheme.error
+        TaskUrgency.DUE_SOON            -> Color(0xFFFFCA28)
+        TaskUrgency.UPCOMING            -> MaterialTheme.colorScheme.primary
+        TaskUrgency.NO_DUE_DATE         -> MaterialTheme.colorScheme.outline
+        TaskUrgency.DONE                -> AttendanceGreen
     }
 
     Card(
@@ -638,12 +645,12 @@ private fun TaskCard(
                 }
             }
 
-            // Priority dot
+            // Auto-urgency dot
             Box(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(priorityColor)
+                    .background(urgencyColor)
             )
 
             Spacer(Modifier.width(8.dp))
@@ -715,22 +722,6 @@ private fun TaskFormSheet(
                         onClick  = { vm.onTaskTypeChange(type) },
                         label    = {
                             Text(type.name.replace("_", " ").lowercase()
-                                .replaceFirstChar { it.uppercase() })
-                        },
-                    )
-                }
-            }
-
-            // Priority
-            Text("Priority", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TaskPriority.entries.forEach { priority ->
-                    FilterChip(
-                        selected = form.priority == priority,
-                        onClick  = { vm.onTaskPriorityChange(priority) },
-                        label    = {
-                            Text(priority.name.lowercase()
                                 .replaceFirstChar { it.uppercase() })
                         },
                     )

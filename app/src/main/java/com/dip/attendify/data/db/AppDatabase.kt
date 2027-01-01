@@ -15,7 +15,7 @@ import com.dip.attendify.data.entity.*
         TaskEntity::class,
         AcademicEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

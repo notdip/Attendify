@@ -9,6 +9,7 @@ import com.dip.attendify.data.repository.AttendanceRepository
 import com.dip.attendify.data.repository.SubjectRepository
 import com.dip.attendify.data.repository.TaskRepository
 import com.dip.attendify.domain.AttendanceCalculator
+import com.dip.attendify.domain.TaskScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -61,11 +62,10 @@ data class SubjectDetailState(
 )
 
 data class TaskFormState(
-    val title:    String       = "",
-    val type:     TaskType     = TaskType.ASSIGNMENT,
-    val priority: TaskPriority = TaskPriority.MEDIUM,
-    val dueDate:  LocalDate?   = null,
-    val note:     String       = "",
+    val title:    String     = "",
+    val type:     TaskType   = TaskType.ASSIGNMENT,
+    val dueDate:  LocalDate? = null,
+    val note:     String     = "",
 ) {
     val canSave: Boolean get() = title.isNotBlank()
 }
@@ -191,7 +191,6 @@ class SubjectDetailViewModel @Inject constructor(
 
     fun onTaskTitleChange(v: String)       = _state.update { it.copy(taskForm = it.taskForm.copy(title = v)) }
     fun onTaskTypeChange(v: TaskType)      = _state.update { it.copy(taskForm = it.taskForm.copy(type = v)) }
-    fun onTaskPriorityChange(v: TaskPriority) = _state.update { it.copy(taskForm = it.taskForm.copy(priority = v)) }
     fun onTaskDueDateChange(v: LocalDate?) = _state.update { it.copy(taskForm = it.taskForm.copy(dueDate = v)) }
     fun onTaskNoteChange(v: String)        = _state.update { it.copy(taskForm = it.taskForm.copy(note = v)) }
 
@@ -200,16 +199,18 @@ class SubjectDetailViewModel @Inject constructor(
         if (!form.canSave) return
         viewModelScope.launch {
             val semester = semesterManager.getActiveSemester() ?: return@launch
+            val semEnd = LocalDate.ofEpochDay(semester.endDate)
+            val clamped = form.dueDate?.let { TaskScheduler.clampDueDate(it, semEnd) }
             taskRepo.insert(
                 TaskEntity(
-                    semesterId = semester.id,
-                    subjectId  = subjectId,
-                    title      = form.title.trim(),
-                    type       = form.type,
-                    priority   = form.priority,
-                    dueDate    = form.dueDate?.toEpochDay(),
-                    status     = TaskStatus.PENDING,
-                    note       = form.note.ifBlank { null },
+                    semesterId        = semester.id,
+                    subjectId         = subjectId,
+                    title             = form.title.trim(),
+                    type              = form.type,
+                    dueDate           = clamped?.first?.toEpochDay(),
+                    status            = TaskStatus.PENDING,
+                    note              = form.note.ifBlank { null },
+                    isClampedToSemEnd = clamped?.second == true,
                 )
             )
             _state.update { it.copy(showTaskForm = false) }

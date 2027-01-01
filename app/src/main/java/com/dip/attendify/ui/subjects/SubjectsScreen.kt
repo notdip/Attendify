@@ -105,12 +105,15 @@ class SubjectsViewModel @Inject constructor(
         val s = _state.value
         if (!s.form.canSave) return
         viewModelScope.launch {
+            val existing = s.editingId?.let { id -> s.subjects.find { it.id == id } }
             val entity = SubjectEntity(
-                id        = s.editingId ?: 0,
-                name      = s.form.name.trim(),
-                shortName = s.form.shortName.trim().uppercase(),
-                colorHex  = s.form.colorHex,
-                type      = s.form.type,
+                id                = s.editingId ?: 0,
+                name              = s.form.name.trim(),
+                shortName         = s.form.shortName.trim().uppercase(),
+                colorHex          = s.form.colorHex,
+                type              = s.form.type,
+                includeLecInTotal = existing?.includeLecInTotal ?: true,
+                includeLabInTotal = existing?.includeLabInTotal ?: true,
             )
             if (s.editingId == null) repo.insert(entity) else repo.update(entity)
             _state.update { it.copy(showForm = false) }

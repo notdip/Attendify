@@ -6,7 +6,9 @@ import com.dip.attendify.core.SemesterManager
 import com.dip.attendify.data.entity.*
 import com.dip.attendify.data.repository.AttendanceRepository
 import com.dip.attendify.data.repository.SubjectRepository
+import com.dip.attendify.data.repository.TaskRepository
 import com.dip.attendify.data.repository.TimetableRepository
+import com.dip.attendify.domain.TaskScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -72,9 +74,10 @@ data class MarkScreenState(
     val semesterEnd:    LocalDate?        = null,
     val reloadTrigger:  Int               = 0,
     val showAddSheet:   Boolean           = false,
-    val addForm:        AddSessionForm    = AddSessionForm(),
-    val showNoteDialog: Int?              = null,
-    val error:          String?           = null,
+    val addForm:            AddSessionForm    = AddSessionForm(),
+    val showNoteDialog:     Int?              = null,
+    val showQuickTaskDialog: Int?             = null,
+    val error:              String?           = null,
 )
 
 val MarkScreenState.allMarked: Boolean
@@ -91,6 +94,7 @@ class MarkViewModel @Inject constructor(
     private val attendanceRepo:  AttendanceRepository,
     private val timetableRepo:   TimetableRepository,
     private val subjectRepo:     SubjectRepository,
+    private val taskRepo:        TaskRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MarkScreenState())
@@ -486,5 +490,39 @@ class MarkViewModel @Inject constructor(
             }
 
         return sessions.sortedBy { slots[it.startSlotId]?.slotOrder ?: Int.MAX_VALUE }
+    }
+
+    // ── Quick Task from Mark session ──────────
+
+    fun openQuickTaskDialog(index: Int) =
+        _state.update { it.copy(showQuickTaskDialog = index) }
+
+    fun closeQuickTaskDialog() =
+        _state.update { it.copy(showQuickTaskDialog = null) }
+
+    fun saveQuickTask(
+        index:   Int,
+        title:   String,
+        type:    TaskType,
+        dueDate: LocalDate?,
+    ) {
+        if (title.isBlank()) return
+        val session = _state.value.sessions.getOrNull(index) ?: return
+        viewModelScope.launch {
+            val sem = semesterManager.getActiveSemester() ?: return@launch
+            val semEnd = LocalDate.ofEpochDay(sem.endDate)
+            val clamped = dueDate?.let { TaskScheduler.clampDueDate(it, semEnd) }
+            taskRepo.insert(
+                TaskEntity(
+                    semesterId        = sem.id,
+                    subjectId         = session.subjectId,
+                    title             = title.trim(),
+                    type              = type,
+                    dueDate           = clamped?.first?.toEpochDay(),
+                    isClampedToSemEnd = clamped?.second == true,
+                )
+            )
+            _state.update { it.copy(showQuickTaskDialog = null) }
+        }
     }
 }

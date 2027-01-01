@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Attendify</string>
+    <string name="widget_description">Shows your next class and pending tasks for that subject</string>
 </resources>
